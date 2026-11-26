@@ -1,0 +1,39 @@
+# Copilot configuration. Everything company-specific lives here, not in code.
+copilot:
+  alert-source:
+    type: alertmanager
+    service-label: service          # label that names the failing service
+    secret: ${WEBHOOK_SECRET:change-me}
+  change-source:
+    type: webhook
+  log-source:
+    type: loki
+    url: ${LOKI_URL:http://localhost:3100}
+    query: '{app="{{service}}"} |~ "(?i)error|exception"'
+  metric-source:
+    type: prometheus
+    url: ${PROMETHEUS_URL:http://localhost:9090}
+    queries:
+      errorRate: 'sum(rate(http_server_requests_seconds_count{application="{{service}}",status=~"5.."}[1m])) / sum(rate(http_server_requests_seconds_count{application="{{service}}"}[1m]))'
+      latencyP95: 'histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{application="{{service}}"}[1m])))'
+      poolPending: 'max(hikaricp_connections_pending{application="{{service}}"})'
+  llm:
+    # Default: OpenAI (low-RAM machines). Air-gapped: provider openai-compatible, base-url http://localhost:11434 (Ollama),
+    # chat-model qwen2.5:3b, embedding-model nomic-embed-text, allow-external false.
+    provider: openai
+    base-url: ${LLM_BASE_URL:https://api.openai.com}
+    api-key: ${OPENAI_API_KEY:}
+    chat-model: ${LLM_CHAT_MODEL:gpt-4o-mini}
+    embedding-model: ${LLM_EMBEDDING_MODEL:text-embedding-3-small}
+    embedding-dimensions: 768
+    allow-external: ${LLM_ALLOW_EXTERNAL:true}
+  privacy:
+    redact: [email, ip, jwt, card]
+    extra-patterns: []
+    retention-days: 30
+  knowledge:
+    path: ${RUNBOOKS_PATH:../runbooks}
+  services:                         # optional catalog; unknown services still work
+    orders-service:   { depends-on: [payments-service, inventory-service], owner: team-orders }
+    payments-service: { depends-on: [postgres], owner: team-payments }
+    inventory-service: { depends-on: [postgres], owner: team-inventory }

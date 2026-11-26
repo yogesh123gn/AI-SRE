@@ -26,5 +26,6 @@
     <module>demo/orders-service</module>
     <module>demo/payments-service</module>
     <module>demo/inventory-service</module>
+    <module>copilot</module>
   </modules>
 </project>

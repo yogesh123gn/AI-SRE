@@ -1,0 +1,33 @@
+spring:
+  application:
+    name: copilot
+  config:
+    # Defaults ship in the jar; a company overrides them with ./copilot.yml or $COPILOT_CONFIG.
+    import:
+      - classpath:copilot.yml
+      - optional:file:./copilot.yml
+      - optional:file:${COPILOT_CONFIG:/etc/copilot/copilot.yml}
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/copilot}
+    username: ${DB_USER:copilot}
+    password: ${DB_PASSWORD:copilot}
+    hikari:
+      maximum-pool-size: 10
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: copilot
+      auto-offset-reset: earliest
+    producer:
+      acks: all
+    listener:
+      concurrency: 3
+
+server:
+  port: ${PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
