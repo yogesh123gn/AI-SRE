@@ -1,0 +1,125 @@
+# Low-RAM layout (target < 4 GB). Start only the profiles you need:
+#   docker compose --profile demo up -d                 # demo services + observability
+#   docker compose --profile demo --profile grafana up -d
+#   docker compose --profile copilot-infra up -d        # Kafka (+ shared Postgres) for the copilot
+name: ai-sre
+
+x-demo-service: &demo-service
+  restart: unless-stopped
+  profiles: [demo]
+  mem_limit: 300m
+  depends_on: [toxiproxy, loki]
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_PASSWORD: postgres
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=100"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports: ["5432:5432"]
+    mem_limit: 300m
+    restart: unless-stopped
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.9.0
+    command: ["-host", "0.0.0.0", "-config", "/config/toxiproxy.json"]
+    volumes: ["./toxiproxy/toxiproxy.json:/config/toxiproxy.json:ro"]
+    ports: ["8474:8474"]
+    depends_on: [postgres]
+    profiles: [demo]
+    mem_limit: 64m
+    restart: unless-stopped
+
+  orders-service:
+    <<: *demo-service
+    build: ../demo/orders-service
+    image: ai-sre/orders-service:local
+    ports: ["8081:8080"]
+    environment:
+      DB_URL: jdbc:postgresql://toxiproxy:15432/orders
+      PAYMENTS_URL: http://toxiproxy:18082
+      INVENTORY_URL: http://inventory-service:8080
+      LOKI_URL: http://loki:3100/loki/api/v1/push
+    env_file: [{ path: ./env/orders-service.env, required: false }]
+
+  payments-service:
+    <<: *demo-service
+    build: ../demo/payments-service
+    image: ai-sre/payments-service:local
+    ports: ["8082:8080"]
+    environment:
+      DB_URL: jdbc:postgresql://toxiproxy:25432/payments
+      LOKI_URL: http://loki:3100/loki/api/v1/push
+    env_file: [{ path: ./env/payments-service.env, required: false }]
+
+  inventory-service:
+    <<: *demo-service
+    build: ../demo/inventory-service
+    image: ai-sre/inventory-service:local
+    ports: ["8083:8080"]
+    environment:
+      DB_URL: jdbc:postgresql://toxiproxy:35432/inventory
+      LOKI_URL: http://loki:3100/loki/api/v1/push
+    env_file: [{ path: ./env/inventory-service.env, required: false }]
+
+  loadgen:
+    image: curlimages/curl:8.11.1
+    entrypoint: ["/bin/sh", "/loadgen.sh"]
+    volumes: ["./scripts/loadgen.sh:/loadgen.sh:ro"]
+    environment:
+      CONCURRENCY: ${LOADGEN_CONCURRENCY:-4}
+    depends_on: [orders-service]
+    profiles: [demo]
+    mem_limit: 32m
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=1d
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alert-rules.yml:/etc/prometheus/alert-rules.yml:ro
+    ports: ["9090:9090"]
+    profiles: [demo]
+    mem_limit: 256m
+    restart: unless-stopped
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml"]
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./alertmanager/webhook-secret:/etc/alertmanager/webhook-secret:ro
+    ports: ["9093:9093"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    profiles: [demo]
+    mem_limit: 64m
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.3.2
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    ports: ["3100:3100"]
+    profiles: [demo]
+    mem_limit: 256m
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+    volumes: ["./grafana/provisioning:/etc/grafana/provisioning:ro"]
+    ports: ["3000:3000"]
+    profiles: [grafana]
+    mem_limit: 200m
+    restart: unless-stopped
+
+volumes:
+  pgdata:

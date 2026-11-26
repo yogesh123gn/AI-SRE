@@ -1,0 +1,8 @@
+CREATE TABLE IF NOT EXISTS orders (
+  id UUID PRIMARY KEY,
+  sku TEXT NOT NULL,
+  qty INT NOT NULL,
+  amount NUMERIC(12,2) NOT NULL,
+  status TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS payment (
+  id UUID PRIMARY KEY,
+  order_id UUID NOT NULL,
+  amount NUMERIC(12,2) NOT NULL,
+  currency TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS reservation (
+  id UUID PRIMARY KEY,
+  sku TEXT NOT NULL,
+  qty INT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

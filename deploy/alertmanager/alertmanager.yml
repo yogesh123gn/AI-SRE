@@ -1,0 +1,17 @@
+route:
+  receiver: copilot
+  group_by: [alertname, service]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 1h
+
+receivers:
+  - name: copilot
+    webhook_configs:
+      # The copilot runs on the host during development (see docs). Delivery failures are retried by Alertmanager.
+      - url: http://host.docker.internal:8080/api/alerts/alertmanager
+        send_resolved: true
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /etc/alertmanager/webhook-secret
