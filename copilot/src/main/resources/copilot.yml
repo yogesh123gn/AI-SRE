@@ -22,7 +22,7 @@ copilot:
     # chat-model qwen2.5:3b, embedding-model nomic-embed-text, allow-external false.
     provider: openai
     base-url: ${LLM_BASE_URL:https://api.openai.com}
-    api-key: ${OPENAI_API_KEY:}
+    api-key: ${OPENAI_API_KEY:not-configured}
     chat-model: ${LLM_CHAT_MODEL:gpt-4o-mini}
     embedding-model: ${LLM_EMBEDDING_MODEL:text-embedding-3-small}
     embedding-dimensions: 768
@@ -32,7 +32,8 @@ copilot:
     extra-patterns: []
     retention-days: 30
   knowledge:
-    path: ${RUNBOOKS_PATH:../runbooks}
+    path: ${RUNBOOKS_PATH:runbooks}
+    load-on-startup: true
   services:                         # optional catalog; unknown services still work
     orders-service:   { depends-on: [payments-service, inventory-service], owner: team-orders }
     payments-service: { depends-on: [postgres], owner: team-payments }

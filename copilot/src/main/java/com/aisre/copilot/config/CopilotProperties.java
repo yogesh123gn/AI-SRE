@@ -36,7 +36,7 @@ public record CopilotProperties(
     public record Privacy(@DefaultValue List<String> redact, @DefaultValue List<String> extraPatterns,
                           @DefaultValue("30") int retentionDays) {}
 
-    public record Knowledge(String path) {}
+    public record Knowledge(@DefaultValue("runbooks") String path, @DefaultValue("true") boolean loadOnStartup) {}
 
     public record ServiceInfo(@DefaultValue List<String> dependsOn, String owner) {}
 

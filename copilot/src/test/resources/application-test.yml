@@ -1,0 +1,6 @@
+copilot:
+  alert-source:
+    secret: test-secret
+  knowledge:
+    path: ../runbooks
+    load-on-startup: false    # tests call RunbookLoader.sync() themselves

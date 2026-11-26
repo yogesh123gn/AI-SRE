@@ -2,11 +2,11 @@
 
 Turns each Prometheus alert into 2–3 verified root-cause hypotheses with a suggested mitigation, using Loki logs, Prometheus metrics, recent deploys and runbooks. Design: `AI Incident Copilot — Build Guide (Architecture, HLD, LLD).docx`. Fault catalog: [docs/fault-catalog.md](docs/fault-catalog.md).
 
-Status: **M0–M2 done**: fault catalog, demo environment, and copilot alert intake (webhook → Kafka → idempotent incidents in Postgres, change events). Diagnosis (runbooks, LLM) arrives in M3–M4.
+Status: **M0–M3 done**: fault catalog, demo environment, copilot alert intake (webhook → Kafka → idempotent incidents in Postgres, change events), and runbook retrieval (18 runbooks in `runbooks/`, OpenAI embeddings in pgvector). Diagnosis with the LLM arrives in M4.
 
 ## Low-RAM setup (7 GB machines)
 
-- OpenAI is the default LLM; Ollama is optional (`--profile ollama`, added in M2).
+- OpenAI is the default LLM; Ollama is optional (compose profile `ollama`, planned for M4/M7; not added yet).
 - One shared Postgres (pgvector image) for every database; small JVM heaps; Grafana optional.
 - Recommended: cap Docker Desktop's VM in `%UserProfile%\.wslconfig`, then run `wsl --shutdown` and restart Docker Desktop:
 
@@ -40,15 +40,17 @@ mvn -q -pl copilot package -DskipTests
 java -Xmx384m -XX:+UseSerialGC -jar copilot/target/copilot.jar      # on the host, port 8080
 ```
 
-Config lives in `copilot/src/main/resources/copilot.yml`; override it with `./copilot.yml` or `COPILOT_CONFIG=/path/copilot.yml`. Secrets come from env vars (`WEBHOOK_SECRET`, later `OPENAI_API_KEY`).
+Config lives in `copilot/src/main/resources/copilot.yml`; override it with `./copilot.yml` or `COPILOT_CONFIG=/path/copilot.yml`. Secrets come from env vars or a git-ignored `.env` in the repo root (`OPENAI_API_KEY`, `WEBHOOK_SECRET`; see `.env.example`). Start the jar from the repo root so `.env` and `runbooks/` are found.
 
 | Endpoint | Purpose |
 |---|---|
 | `POST /api/alerts/alertmanager` | Alertmanager webhook (`Authorization: Bearer $WEBHOOK_SECRET`) |
 | `POST /api/changes` | Record a deploy/config change (`deploy.sh` calls it) |
 | `GET /api/incidents[?status=OPEN]`, `GET /api/incidents/{id}` | Incidents; detail shows alert deliveries and recent changes on the service and its dependencies |
+| `GET /api/knowledge/search?q=...&k=3` | Debug: which runbooks match this text (add `distinct=false` for raw sections) |
+| `POST /api/knowledge/reload` | Re-read `runbooks/`; unchanged files are skipped (also runs at startup) |
 
-Tests (`mvn -pl copilot test`) start Postgres and Kafka with Testcontainers and cover the duplicate/replay/race/bad-payload rows of the failure table.
+Tests (`mvn -pl copilot test`) start Postgres and Kafka with Testcontainers and cover the duplicate/replay/race/bad-payload rows of the failure table. `RunbookRecallTest` (recall@3 on 15 labelled queries) calls the real embedding API and runs only when an OpenAI key is available.
 
 ## Inject faults (Git Bash, from `deploy/`)
 

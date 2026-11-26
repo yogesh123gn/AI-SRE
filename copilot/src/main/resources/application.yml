@@ -7,6 +7,28 @@ spring:
       - classpath:copilot.yml
       - optional:file:./copilot.yml
       - optional:file:${COPILOT_CONFIG:/etc/copilot/copilot.yml}
+      # Local secrets (git-ignored), e.g. OPENAI_API_KEY; found when started from the repo root or a module dir.
+      - optional:file:.env[.properties]
+      - optional:file:../.env[.properties]
+  ai:
+    openai:
+      # "not-configured" keeps the app startable without a key; LLM calls then fail and the fallback path is used.
+      api-key: ${copilot.llm.api-key:not-configured}
+      base-url: ${copilot.llm.base-url}
+      chat:
+        options:
+          model: ${copilot.llm.chat-model}
+          temperature: 0.1
+      embedding:
+        options:
+          model: ${copilot.llm.embedding-model}
+          dimensions: ${copilot.llm.embedding-dimensions}
+    vectorstore:
+      pgvector:
+        initialize-schema: false        # table comes from Flyway (V2__vector_store.sql)
+        dimensions: ${copilot.llm.embedding-dimensions}
+        index-type: HNSW
+        distance-type: COSINE_DISTANCE
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/copilot}
     username: ${DB_USER:copilot}
