@@ -7,6 +7,9 @@ import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.core.IntervalFunction;
+import io.github.resilience4j.ratelimiter.RateLimiter;
+import io.github.resilience4j.ratelimiter.RateLimiterConfig;
+import io.github.resilience4j.ratelimiter.RequestNotPermitted;
 import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
 import org.slf4j.Logger;
@@ -32,8 +35,10 @@ import java.util.function.Supplier;
 /**
  * The two LLM calls. The verifier never sees the investigator's prompt, sources or reasoning, only its claims.
  *
- * <p>Every call goes through retry -> circuit breaker -> hard timeout. Failures surface as exceptions, which
- * {@link CopilotService} turns into the retrieval-only fallback (investigator) or unverified hypotheses (verifier).
+ * <p>Every call goes through retry -> rate limiter -> circuit breaker -> hard timeout. The rate limiter sits
+ * outside the breaker so that being throttled never counts as an LLM failure, and throttled calls are not retried.
+ * Failures surface as exceptions, which {@link CopilotService} turns into the retrieval-only fallback
+ * (investigator) or unverified hypotheses (verifier).
  */
 @Component
 public class DiagnosisLlm implements DisposableBean {
@@ -57,6 +62,9 @@ public class DiagnosisLlm implements DisposableBean {
     private final Duration timeout;
     private final CircuitBreaker breaker;
     private final Retry retry;
+    private final CopilotProperties.Resilience settings;
+    /** Null when unlimited. Replaced only by tests ({@link #limitRate}, {@link #resetGuards}). */
+    private volatile RateLimiter rateLimiter;
     // Virtual threads: a call abandoned on timeout costs almost nothing while its HTTP read runs out.
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
@@ -72,7 +80,9 @@ public class DiagnosisLlm implements DisposableBean {
         this.verifierUser = verifierUser;
 
         CopilotProperties.Resilience r = props.llm().resilience();
+        this.settings = r;
         this.timeout = r.timeout();
+        this.rateLimiter = configuredRateLimiter();
         this.breaker = CircuitBreaker.of("llm", CircuitBreakerConfig.custom()
                 .failureRateThreshold(r.failureRateThreshold())
                 .slidingWindowType(CircuitBreakerConfig.SlidingWindowType.COUNT_BASED)
@@ -85,7 +95,7 @@ public class DiagnosisLlm implements DisposableBean {
                 .maxAttempts(Math.max(1, r.maxAttempts()))
                 .intervalFunction(IntervalFunction.ofExponentialBackoff(r.retryWait(), 2.0))
                 // an open circuit or a permanent error (bad key, unknown model) will not get better by retrying
-                .ignoreExceptions(CallNotPermittedException.class, NonTransientAiException.class)
+                .ignoreExceptions(CallNotPermittedException.class, RequestNotPermitted.class, NonTransientAiException.class)
                 .build());
         breaker.getEventPublisher().onStateTransition(e ->
                 log.warn("LLM circuit breaker {}", e.getStateTransition()));
@@ -120,14 +130,43 @@ public class DiagnosisLlm implements DisposableBean {
         return breaker.getState();
     }
 
-    /** Tests only: forget earlier failures. */
-    void resetCircuit() {
+    /** Tests only: forget earlier failures and restore the configured rate limit. */
+    void resetGuards() {
         breaker.reset();
+        rateLimiter = configuredRateLimiter();
     }
 
-    // Retry wraps the breaker, so every attempt is recorded and an opening circuit stops further attempts.
+    /** Tests only: a fresh rate limiter with a full allowance of {@code calls}. */
+    void limitRate(int calls, Duration period, Duration wait) {
+        rateLimiter = rateLimiter(calls, period, wait);
+    }
+
+    private RateLimiter configuredRateLimiter() {
+        return settings.rateLimitCalls() > 0
+                ? rateLimiter(settings.rateLimitCalls(), settings.rateLimitPeriod(), settings.rateLimitWait())
+                : null;
+    }
+
+    private static RateLimiter rateLimiter(int calls, Duration period, Duration wait) {
+        RateLimiter limiter = RateLimiter.of("llm", RateLimiterConfig.custom()
+                .limitForPeriod(calls)
+                .limitRefreshPeriod(period)
+                .timeoutDuration(wait)
+                .build());
+        limiter.getEventPublisher().onFailure(e ->
+                log.warn("LLM rate limit reached ({} calls per {}); call not made", calls, period));
+        return limiter;
+    }
+
+    // Retry is outermost, so every attempt takes a rate-limit permit and is recorded by the breaker, and an
+    // opening circuit or an exhausted rate limit stops further attempts.
     private <T> T guarded(Supplier<T> call) {
-        return Retry.decorateSupplier(retry, CircuitBreaker.decorateSupplier(breaker, () -> withTimeout(call))).get();
+        Supplier<T> inner = CircuitBreaker.decorateSupplier(breaker, () -> withTimeout(call));
+        RateLimiter limiter = rateLimiter;
+        if (limiter != null) {
+            inner = RateLimiter.decorateSupplier(limiter, inner);
+        }
+        return Retry.decorateSupplier(retry, inner).get();
     }
 
     private <T> T withTimeout(Supplier<T> call) {

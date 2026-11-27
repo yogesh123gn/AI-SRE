@@ -8,11 +8,13 @@ import com.aisre.copilot.connectors.ChangeEvent;
 import com.aisre.copilot.incident.IncidentService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -31,10 +33,13 @@ class CopilotServiceIntegrationTest {
     @Autowired JdbcClient jdbc;
     @Autowired ObjectMapper mapper;
 
+    /** One investigator call plus one verifier call. */
+    static final int CALLS_PER_ANALYSIS = 2;
+
     @BeforeEach
     void resetLlm() {
         llm.reset();
-        diagnosisLlm.resetCircuit();
+        diagnosisLlm.resetGuards();
     }
 
     @Test
@@ -132,7 +137,7 @@ class CopilotServiceIntegrationTest {
         copilot.analyze(openIncidentAfterDeploy(), false);   // 3 failed attempts
         copilot.analyze(openIncidentAfterDeploy(), false);   // 4th failure opens the circuit; no more attempts
         assertThat(llm.calls()).isEqualTo(4);
-        assertThat(diagnosisLlm.circuitState()).isEqualTo(io.github.resilience4j.circuitbreaker.CircuitBreaker.State.OPEN);
+        assertThat(diagnosisLlm.circuitState()).isEqualTo(CircuitBreaker.State.OPEN);
 
         UUID id = openIncidentAfterDeploy();
         copilot.analyze(id, false);
@@ -157,6 +162,33 @@ class CopilotServiceIntegrationTest {
         assertThat(inv.path("gaps").toString()).contains("verifier unavailable");
         // 0.7 halved for the unknown source, then x0.75 because it was not verified
         assertThat(inv.path("hypotheses").get(0).path("hypothesis").path("confidence").asDouble()).isEqualTo(0.26);
+    }
+
+    @Test
+    void overRateLimitFallsBackWithoutCallingTheLlmOrOpeningTheCircuit() {
+        diagnosisLlm.limitRate(CALLS_PER_ANALYSIS, Duration.ofHours(1), Duration.ZERO);
+        copilot.analyze(openIncidentAfterDeploy(), false);           // uses both permits
+        UUID throttled = openIncidentAfterDeploy();
+
+        copilot.analyze(throttled, false);
+
+        var analysis = analyses.find(throttled).orElseThrow();
+        assertThat(analysis.source()).isEqualTo("FALLBACK");
+        assertThat(analysis.investigationJson()).contains("RateLimiter 'llm' does not permit further calls");
+        assertThat(llm.calls()).as("throttled call never reached the LLM").isEqualTo(CALLS_PER_ANALYSIS);
+        assertThat(diagnosisLlm.circuitState()).isEqualTo(CircuitBreaker.State.CLOSED);
+    }
+
+    @Test
+    void callWaitsForTheNextRateLimitPeriod() {
+        diagnosisLlm.limitRate(CALLS_PER_ANALYSIS, Duration.ofSeconds(1), Duration.ofSeconds(5));
+        copilot.analyze(openIncidentAfterDeploy(), false);
+        UUID next = openIncidentAfterDeploy();
+
+        copilot.analyze(next, false);
+
+        assertThat(analyses.find(next).orElseThrow().source()).isEqualTo("LLM");
+        assertThat(llm.calls()).isEqualTo(2 * CALLS_PER_ANALYSIS);
     }
 
     private UUID openIncidentAfterDeploy() {

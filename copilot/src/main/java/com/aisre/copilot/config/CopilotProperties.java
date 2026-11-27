@@ -36,8 +36,9 @@ public record CopilotProperties(
                       @DefaultValue Resilience resilience) {}
 
     /**
-     * Guards around each LLM call: a hard per-attempt timeout, retries, and a circuit breaker that skips straight
-     * to the retrieval-only fallback while the LLM keeps failing.
+     * Guards around each LLM call: a hard per-attempt timeout, retries, a circuit breaker that skips straight
+     * to the retrieval-only fallback while the LLM keeps failing, and a rate limit on calls (cost control).
+     * {@code rateLimitCalls} 0 = unlimited.
      */
     public record Resilience(@DefaultValue("30s") Duration timeout,
                              @DefaultValue("3") int maxAttempts,
@@ -45,7 +46,10 @@ public record CopilotProperties(
                              @DefaultValue("50") float failureRateThreshold,
                              @DefaultValue("10") int slidingWindow,
                              @DefaultValue("4") int minimumCalls,
-                             @DefaultValue("60s") Duration openFor) {}
+                             @DefaultValue("60s") Duration openFor,
+                             @DefaultValue("10") int rateLimitCalls,
+                             @DefaultValue("1m") Duration rateLimitPeriod,
+                             @DefaultValue("20s") Duration rateLimitWait) {}
 
     public record Privacy(@DefaultValue List<String> redact, @DefaultValue List<String> extraPatterns,
                           @DefaultValue("30") int retentionDays) {}

@@ -19,3 +19,4 @@ copilot:
       retry-wait: 10ms
       minimum-calls: 4
       open-for: 10m
+      rate-limit-calls: 0     # unlimited; the rate-limit tests set their own limit

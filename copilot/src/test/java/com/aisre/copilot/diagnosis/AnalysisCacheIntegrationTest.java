@@ -53,7 +53,7 @@ class AnalysisCacheIntegrationTest {
     @BeforeEach
     void setUp() {
         llm.reset();
-        diagnosisLlm.resetCircuit();
+        diagnosisLlm.resetGuards();
         service = "cache-svc-" + UUID.randomUUID();
         logs.script(service, List.of(POOL_TIMEOUT, POOL_TIMEOUT, POOL_TIMEOUT));
     }

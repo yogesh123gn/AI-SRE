@@ -35,6 +35,9 @@ copilot:
       sliding-window: 10            # recent calls considered
       minimum-calls: 4              # calls needed before the failure rate counts
       open-for: 60s                 # while open, analyses skip the LLM; then a few trial calls decide
+      rate-limit-calls: 10          # at most this many LLM calls (retries included) per period; 0 = unlimited
+      rate-limit-period: 1m
+      rate-limit-wait: 20s          # how long a call waits for a free slot before the analysis falls back
   analysis:
     auto-analyze: true              # analyze each new incident as soon as it opens
     cache-ttl: 6h                   # reuse an LLM analysis for incidents with the same signature for this long; 0 = off
