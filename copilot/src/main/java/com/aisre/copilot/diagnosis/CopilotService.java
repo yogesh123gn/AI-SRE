@@ -15,18 +15,21 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
 
 /**
@@ -46,6 +49,7 @@ public class CopilotService {
     static final int RUNBOOKS_IN_PROMPT = 4;
     static final int MAX_SOURCE_CHARS = 1800;
     static final double FALLBACK_CONFIDENCE = 0.3;
+    static final int SIGNATURE_LOCKS = 64;
 
     private static final Logger log = LoggerFactory.getLogger(CopilotService.class);
 
@@ -56,10 +60,17 @@ public class CopilotService {
     private final KnowledgeRepository knowledgeRepo;
     private final DiagnosisLlm llm;
     private final ObjectMapper mapper;
+    private final Duration cacheTtl;
+    /**
+     * Striped locks: incidents with the same signature are analyzed one at a time, so in an alert storm the first
+     * one calls the LLM and the rest reuse its answer. In-process only; a multi-instance install would need a
+     * Postgres advisory lock instead.
+     */
+    private final ReentrantLock[] signatureLocks = new ReentrantLock[SIGNATURE_LOCKS];
 
     public CopilotService(IncidentRepository incidents, AnalysisRepository analyses, ContextBuilder contextBuilder,
                           KnowledgeService knowledge, KnowledgeRepository knowledgeRepo, DiagnosisLlm llm,
-                          ObjectMapper mapper) {
+                          ObjectMapper mapper, @Value("${copilot.analysis.cache-ttl:6h}") Duration cacheTtl) {
         this.incidents = incidents;
         this.analyses = analyses;
         this.contextBuilder = contextBuilder;
@@ -67,6 +78,10 @@ public class CopilotService {
         this.knowledgeRepo = knowledgeRepo;
         this.llm = llm;
         this.mapper = mapper;
+        this.cacheTtl = cacheTtl;
+        for (int i = 0; i < SIGNATURE_LOCKS; i++) {
+            signatureLocks[i] = new ReentrantLock();
+        }
     }
 
     @Async
@@ -78,7 +93,10 @@ public class CopilotService {
         }
     }
 
-    /** @param force re-analyze even if an analysis exists (POST /reanalyze); otherwise only OPEN incidents */
+    /**
+     * @param force re-analyze even if an analysis exists (POST /reanalyze), bypassing the signature cache;
+     *              otherwise only OPEN incidents are analyzed
+     */
     public void analyze(UUID incidentId, boolean force) {
         Incident incident = incidents.find(incidentId).orElse(null);
         if (incident == null) {
@@ -93,8 +111,45 @@ public class CopilotService {
         long start = System.nanoTime();
 
         ContextPack context = contextBuilder.build(incident, incidents.alertSummary(incidentId));
-        incidents.saveContext(incidentId, signature(context), json(context));
+        String signature = signature(context);
+        incidents.saveContext(incidentId, signature, json(context));
 
+        if (force || !cacheable(context)) {
+            diagnose(incidentId, context, start);
+        } else {
+            ReentrantLock lock = signatureLocks[Math.floorMod(signature.hashCode(), SIGNATURE_LOCKS)];
+            lock.lock();
+            try {
+                if (!reuseCached(incidentId, signature, start)) {
+                    diagnose(incidentId, context, start);
+                }
+            } finally {
+                lock.unlock();
+            }
+        }
+        incidents.markAnalyzed(incidentId);
+    }
+
+    /**
+     * Only incidents with error logs of their own get cached: without them the signature is just service + alert
+     * name, which would make every later alert of that kind reuse one diagnosis whatever its cause.
+     */
+    private boolean cacheable(ContextPack context) {
+        return !cacheTtl.isZero() && context.logs().stream().anyMatch(l -> l.service().equals(context.service()));
+    }
+
+    private boolean reuseCached(UUID incidentId, String signature, long startNanos) {
+        return analyses.findReusable(signature, incidentId, cacheTtl).map(original -> {
+            long latencyMs = (System.nanoTime() - startNanos) / 1_000_000;
+            analyses.insertCopy(incidentId, original, latencyMs);
+            log.info("incident {} analyzed (CACHE from incident {}, {} ms): {}", incidentId, original.incidentId(),
+                    latencyMs, original.topRootCause());
+            return true;
+        }).orElse(false);
+    }
+
+    /** The full pipeline: retrieve runbooks, investigator, verifier, rank, save (or the retrieval-only fallback). */
+    private void diagnose(UUID incidentId, ContextPack context, long start) {
         List<SourceRef> sources = new ArrayList<>();
         List<String> gaps = new ArrayList<>(context.gaps());
         StringBuilder sourcesText = new StringBuilder();
@@ -135,7 +190,6 @@ public class CopilotService {
             log.warn("LLM analysis failed for incident {}, saving retrieval-only fallback: {}", incidentId, e.toString());
             save(incidentId, Source.FALLBACK, fallback(context, sources, gaps, e), null, null, start);
         }
-        incidents.markAnalyzed(incidentId);
     }
 
     private void save(UUID incidentId, Source source, StoredInvestigation inv, Verification verification,
@@ -180,11 +234,16 @@ public class CopilotService {
         return sb.toString();
     }
 
-    /** Same service, alert and top error signatures => same signature (used by the M5 cache). */
+    /**
+     * Same service, alert, top error signatures and recent changes => same signature. Changes are part of it so a
+     * new deploy (or a rollback) gets a fresh diagnosis instead of the one from before it.
+     */
     static String signature(ContextPack context) {
         String basis = context.service() + "|" + context.alertname() + "|" + context.logs().stream()
                 .filter(l -> l.service().equals(context.service())).limit(5)
-                .map(ContextPack.LogEvidence::signature).collect(Collectors.joining("|"));
+                .map(ContextPack.LogEvidence::signature).collect(Collectors.joining("|"))
+                + "|changes:" + context.changes().stream()
+                .map(ContextPack.ChangeEvidence::changeId).sorted().collect(Collectors.joining(","));
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(basis.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {

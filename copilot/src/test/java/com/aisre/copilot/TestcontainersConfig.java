@@ -10,7 +10,7 @@ import org.testcontainers.utility.DockerImageName;
 
 /**
  * One Postgres (pgvector) and one native Kafka, shared by every test class through Spring's context cache.
- * Chat calls go to {@link FakeChatModel}; embeddings stay real (only the recall test needs them).
+ * Chat calls go to {@link FakeChatModel} and log queries to {@link FakeLogSource}; embeddings stay real (only the recall test needs them).
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfig {
@@ -32,5 +32,11 @@ public class TestcontainersConfig {
     @Primary
     FakeChatModel fakeChatModel() {
         return new FakeChatModel();
+    }
+
+    /** Replaces Loki (copilot.log-source.type is "fake" in tests). */
+    @Bean
+    FakeLogSource fakeLogSource() {
+        return new FakeLogSource();
     }
 }

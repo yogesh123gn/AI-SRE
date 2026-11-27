@@ -6,6 +6,7 @@ copilot:
     load-on-startup: false    # tests call RunbookLoader.sync() themselves
   # nothing listens on port 1: tests never touch a developer's running Loki/Prometheus
   log-source:
+    type: fake                # FakeLogSource from TestcontainersConfig instead of Loki
     url: http://localhost:1
   metric-source:
     url: http://localhost:1

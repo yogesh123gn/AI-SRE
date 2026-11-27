@@ -37,8 +37,9 @@ public class IncidentController {
     /** Changes this long before an incident started are shown as suspects. */
     static final Duration CHANGE_LOOKBACK = Duration.ofMinutes(30);
 
+    /** {@code cachedFrom}: for source CACHE, the incident whose analysis was reused. */
     public record AnalysisView(String source, String topRootCause, Float topConfidence, String model, Integer latencyMs,
-                               Instant createdAt, JsonNode investigation, JsonNode verification) {}
+                               Instant createdAt, UUID cachedFrom, JsonNode investigation, JsonNode verification) {}
 
     public record IncidentDetail(Incident incident, AnalysisView analysis, JsonNode context,
                                  List<AlertEventRow> alertEvents, List<ChangeEvent> recentChanges) {}
@@ -78,7 +79,7 @@ public class IncidentController {
                 incidents.alertEvents(id), changes.recent(services, incident.startedAt().minus(CHANGE_LOOKBACK), to));
     }
 
-    /** Runs the analysis again, bypassing any existing analysis (and, from M5, the signature cache). */
+    /** Runs the analysis again, bypassing any existing analysis and the signature cache. */
     @PostMapping("/{id}/reanalyze")
     public ResponseEntity<Map<String, Object>> reanalyze(@PathVariable UUID id) {
         find(id);
@@ -92,7 +93,7 @@ public class IncidentController {
 
     private AnalysisView view(Analysis a) {
         return new AnalysisView(a.source(), a.topRootCause(), a.topConfidence(), a.model(), a.latencyMs(), a.createdAt(),
-                parse(a.investigationJson()), parse(a.verificationJson()));
+                a.cachedFrom(), parse(a.investigationJson()), parse(a.verificationJson()));
     }
 
     private JsonNode parse(String json) {
