@@ -4,7 +4,7 @@ Turns each Prometheus alert into 2–3 verified root-cause hypotheses with a sug
 
 Status: **M0–M4 done**: fault catalog, demo environment, idempotent alert intake, runbook retrieval, and diagnosis: each new incident gets 2–3 ranked root-cause hypotheses with a suggested mitigation.
 
-How an analysis works: alert → incident → evidence from Loki (error logs grouped into signatures), Prometheus (configured queries for the service and its dependencies) and recent changes → personal data redacted → top runbooks retrieved → **investigator** LLM proposes hypotheses citing evidence ids (`[LOG1]`, `[CH1]`, `[RB1]`…) → independent **verifier** LLM checks each claim against the raw evidence → ranking (unknown citations dropped and penalised) → saved. If the LLM fails, a retrieval-only `FALLBACK` analysis is saved instead.
+How an analysis works: alert → incident → evidence from Loki (error logs grouped into signatures), Prometheus (configured queries for the service and its dependencies) and recent changes → personal data redacted → top runbooks retrieved → **investigator** LLM proposes hypotheses citing evidence ids (`[LOG1]`, `[CH1]`, `[RB1]`…) → independent **verifier** LLM checks each claim against the raw evidence → ranking (unknown citations dropped and penalised) → saved. Each LLM call has a hard timeout, retries with backoff (never for permanent errors such as a bad key) and a circuit breaker (`copilot.llm.resilience.*`); if the LLM still fails, or the circuit is open, a retrieval-only `FALLBACK` analysis is saved instead.
 
 ## Low-RAM setup (7 GB machines)
 
@@ -53,7 +53,7 @@ Config lives in `copilot/src/main/resources/copilot.yml`; override it with `./co
 | `GET /api/knowledge/search?q=...&k=3` | Debug: which runbooks match this text (add `distinct=false` for raw sections) |
 | `POST /api/knowledge/reload` | Re-read `runbooks/`; unchanged files are skipped (also runs at startup) |
 
-Tests (`mvn -pl copilot test`) start Postgres and Kafka with Testcontainers and use a scripted fake LLM for chat (no OpenAI chat calls). They cover analysis, fallback and verifier outage, redaction and log fingerprinting, and the duplicate/replay/race/bad-payload rows of the failure table. `RunbookRecallTest` (recall@3 on 15 labelled queries) calls the real embedding API and runs only when an OpenAI key is available.
+Tests (`mvn -pl copilot test`) start Postgres and Kafka with Testcontainers and use a scripted fake LLM for chat (no OpenAI chat calls). They cover analysis, fallback and verifier outage, LLM retry, timeout and circuit breaker, redaction and log fingerprinting, and the duplicate/replay/race/bad-payload rows of the failure table. `RunbookRecallTest` (recall@3 on 15 labelled queries) calls the real embedding API and runs only when an OpenAI key is available.
 
 ## Inject faults (Git Bash, from `deploy/`)
 

@@ -3,6 +3,7 @@ package com.aisre.copilot.config;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -31,7 +32,20 @@ public record CopilotProperties(
     public record Llm(@DefaultValue("openai") String provider, String baseUrl, String apiKey,
                       String chatModel, String embeddingModel,
                       @DefaultValue("768") int embeddingDimensions,
-                      @DefaultValue("false") boolean allowExternal) {}
+                      @DefaultValue("false") boolean allowExternal,
+                      @DefaultValue Resilience resilience) {}
+
+    /**
+     * Guards around each LLM call: a hard per-attempt timeout, retries, and a circuit breaker that skips straight
+     * to the retrieval-only fallback while the LLM keeps failing.
+     */
+    public record Resilience(@DefaultValue("30s") Duration timeout,
+                             @DefaultValue("3") int maxAttempts,
+                             @DefaultValue("1s") Duration retryWait,
+                             @DefaultValue("50") float failureRateThreshold,
+                             @DefaultValue("10") int slidingWindow,
+                             @DefaultValue("4") int minimumCalls,
+                             @DefaultValue("60s") Duration openFor) {}
 
     public record Privacy(@DefaultValue List<String> redact, @DefaultValue List<String> extraPatterns,
                           @DefaultValue("30") int retentionDays) {}

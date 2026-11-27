@@ -27,6 +27,14 @@ copilot:
     embedding-model: ${LLM_EMBEDDING_MODEL:text-embedding-3-small}
     embedding-dimensions: 768
     allow-external: ${LLM_ALLOW_EXTERNAL:true}
+    resilience:                     # per LLM call; when it keeps failing the analysis falls back to runbooks only
+      timeout: 30s                  # hard limit per attempt (raise for slow local models, e.g. 90s for Ollama on CPU)
+      max-attempts: 3               # 1 = no retry; bad keys and other 4xx errors are never retried
+      retry-wait: 1s                # doubles after each failed attempt
+      failure-rate-threshold: 50    # % of recent calls failing that opens the circuit
+      sliding-window: 10            # recent calls considered
+      minimum-calls: 4              # calls needed before the failure rate counts
+      open-for: 60s                 # while open, analyses skip the LLM; then a few trial calls decide
   privacy:
     redact: [email, ip, jwt, card]
     extra-patterns: []

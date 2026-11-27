@@ -10,7 +10,15 @@ spring:
       # Local secrets (git-ignored), e.g. OPENAI_API_KEY; found when started from the repo root or a module dir.
       - optional:file:.env[.properties]
       - optional:file:../.env[.properties]
+  http:
+    client:
+      # Used by Spring AI's OpenAI client (connectors set their own, shorter timeouts). A backstop only:
+      # copilot.llm.resilience.timeout is the real per-call limit.
+      connect-timeout: 5s
+      read-timeout: 120s
   ai:
+    retry:
+      max-attempts: 1               # no Spring AI retry; Resilience4j in DiagnosisLlm retries chat calls
     openai:
       # "not-configured" keeps the app startable without a key; LLM calls then fail and the fallback path is used.
       api-key: ${copilot.llm.api-key:not-configured}

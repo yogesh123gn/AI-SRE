@@ -11,3 +11,10 @@ copilot:
     url: http://localhost:1
   analysis:
     auto-analyze: false       # analysis tests call CopilotService directly
+  llm:
+    resilience:               # fast and deterministic: short timeout, tiny backoff, circuit stays open for the test
+      timeout: 2s               # > cold-start time of the first ChatClient call
+      max-attempts: 3
+      retry-wait: 10ms
+      minimum-calls: 4
+      open-for: 10m

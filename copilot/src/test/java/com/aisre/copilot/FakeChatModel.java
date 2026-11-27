@@ -8,6 +8,7 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.retry.NonTransientAiException;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -16,7 +17,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** Scripted LLM for tests: answers the investigator and the verifier with canned JSON, or fails on demand. */
 public class FakeChatModel implements ChatModel {
 
-    public enum Mode { OK, FAIL, VERIFIER_FAILS }
+    /**
+     * OK: canned answers. FAIL: every call fails (transient). VERIFIER_FAILS: only the verifier fails.
+     * FAIL_ONCE: the next call fails, later ones succeed. SLOW: calls hang far past the test timeout.
+     * BAD_KEY: a permanent (non-transient) error such as HTTP 401.
+     */
+    public enum Mode { OK, FAIL, VERIFIER_FAILS, FAIL_ONCE, SLOW, BAD_KEY }
 
     public static final String MODEL = "fake-model";
 
@@ -68,8 +74,27 @@ public class FakeChatModel implements ChatModel {
                 .map(Message::getText).findFirst().orElse("");
         prompts.add(prompt.getContents());
         boolean verifier = system.contains("skeptical");
-        if (mode == Mode.FAIL || (mode == Mode.VERIFIER_FAILS && verifier)) {
-            throw new IllegalStateException("simulated LLM outage");
+        switch (mode) {
+            case FAIL -> throw new IllegalStateException("simulated LLM outage");
+            case VERIFIER_FAILS -> {
+                if (verifier) {
+                    throw new IllegalStateException("simulated LLM outage");
+                }
+            }
+            case FAIL_ONCE -> {
+                mode = Mode.OK;
+                throw new IllegalStateException("simulated transient LLM error");
+            }
+            case SLOW -> {
+                try {
+                    Thread.sleep(30_000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new IllegalStateException("slow LLM call was interrupted");
+            }
+            case BAD_KEY -> throw new NonTransientAiException("401 - simulated invalid API key");
+            case OK -> { }
         }
         String json = verifier ? VERIFICATION : INVESTIGATION;
         return new ChatResponse(List.of(new Generation(new AssistantMessage(json))),

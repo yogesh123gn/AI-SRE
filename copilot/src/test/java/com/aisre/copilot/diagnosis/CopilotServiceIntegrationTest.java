@@ -27,12 +27,14 @@ class CopilotServiceIntegrationTest {
     @Autowired ChangeRepository changes;
     @Autowired AnalysisRepository analyses;
     @Autowired FakeChatModel llm;
+    @Autowired DiagnosisLlm diagnosisLlm;
     @Autowired JdbcClient jdbc;
     @Autowired ObjectMapper mapper;
 
     @BeforeEach
     void resetLlm() {
         llm.reset();
+        diagnosisLlm.resetCircuit();
     }
 
     @Test
@@ -81,6 +83,64 @@ class CopilotServiceIntegrationTest {
         assertThat(analysis.source()).isEqualTo("FALLBACK");
         assertThat(analysis.investigationJson()).contains("simulated LLM outage");
         assertThat(status(id)).isEqualTo("ANALYZED");
+        assertThat(llm.calls()).as("investigator tried max-attempts times").isEqualTo(3);
+    }
+
+    @Test
+    void transientLlmErrorIsRetried() {
+        UUID id = openIncidentAfterDeploy();
+        llm.mode(FakeChatModel.Mode.FAIL_ONCE);
+
+        copilot.analyze(id, false);
+
+        assertThat(analyses.find(id).orElseThrow().source()).isEqualTo("LLM");
+        assertThat(llm.calls()).as("failed investigator + retried investigator + verifier").isEqualTo(3);
+    }
+
+    @Test
+    void permanentLlmErrorIsNotRetried() {
+        UUID id = openIncidentAfterDeploy();
+        llm.mode(FakeChatModel.Mode.BAD_KEY);
+
+        copilot.analyze(id, false);
+
+        var analysis = analyses.find(id).orElseThrow();
+        assertThat(analysis.source()).isEqualTo("FALLBACK");
+        assertThat(analysis.investigationJson()).contains("invalid API key");
+        assertThat(llm.calls()).isEqualTo(1);
+    }
+
+    @Test
+    void hangingLlmTimesOutIntoFallback() {
+        UUID id = openIncidentAfterDeploy();
+        llm.mode(FakeChatModel.Mode.SLOW);
+        long start = System.nanoTime();
+
+        copilot.analyze(id, false);
+
+        long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+        var analysis = analyses.find(id).orElseThrow();
+        assertThat(analysis.source()).isEqualTo("FALLBACK");
+        assertThat(analysis.investigationJson()).contains("timed out after 2000 ms");
+        // 3 attempts x 2 s timeout + backoff; the fake sleeps 30 s, so this proves the calls were cut off
+        assertThat(elapsedMs).isLessThan(15_000);
+    }
+
+    @Test
+    void circuitOpensAfterRepeatedFailuresAndSkipsTheLlm() {
+        llm.mode(FakeChatModel.Mode.FAIL);
+        copilot.analyze(openIncidentAfterDeploy(), false);   // 3 failed attempts
+        copilot.analyze(openIncidentAfterDeploy(), false);   // 4th failure opens the circuit; no more attempts
+        assertThat(llm.calls()).isEqualTo(4);
+        assertThat(diagnosisLlm.circuitState()).isEqualTo(io.github.resilience4j.circuitbreaker.CircuitBreaker.State.OPEN);
+
+        UUID id = openIncidentAfterDeploy();
+        copilot.analyze(id, false);
+
+        assertThat(llm.calls()).as("open circuit: LLM not called").isEqualTo(4);
+        var analysis = analyses.find(id).orElseThrow();
+        assertThat(analysis.source()).isEqualTo("FALLBACK");
+        assertThat(analysis.investigationJson()).contains("CircuitBreaker 'llm' is OPEN");
     }
 
     @Test
