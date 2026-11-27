@@ -21,7 +21,7 @@ class AlertmanagerAlertSourceTest {
 
     private static AlertmanagerAlertSource sourceWithServiceLabel(String label) {
         var props = new CopilotProperties(new CopilotProperties.AlertSource("alertmanager", label, "s"),
-                null, null, null, null, null, null, Map.of());
+                null, null, null, null, null, null, null, Map.of());
         return new AlertmanagerAlertSource(new ObjectMapper().registerModule(new JavaTimeModule()), props);
     }
 

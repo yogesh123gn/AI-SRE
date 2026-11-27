@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ContextPackTest {
 
     private static final Instant ALERT = Instant.parse("2026-11-26T18:00:00Z");
-    private final Redactor redactor = new Redactor(new CopilotProperties(null, null, null, null, null, null, null, Map.of()));
+    private final Redactor redactor = new Redactor(new CopilotProperties(null, null, null, null, null, null, null, null, Map.of()));
 
     @Test
     void rolledBackDeployIsMarkedSuperseded() {

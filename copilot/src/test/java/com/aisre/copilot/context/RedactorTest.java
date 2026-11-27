@@ -12,7 +12,7 @@ class RedactorTest {
 
     private static Redactor redactor(List<String> builtIn, List<String> extra) {
         return new Redactor(new CopilotProperties(null, null, null, null, null,
-                new CopilotProperties.Privacy(builtIn, extra, 30), null, Map.of()));
+                new CopilotProperties.Privacy(builtIn, extra, 30), null, null, Map.of()));
     }
 
     private final Redactor all = redactor(List.of("email", "ip", "jwt", "card"), List.of("ACC-\\d{8}"));

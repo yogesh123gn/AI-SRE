@@ -1,9 +1,9 @@
 package com.aisre.copilot.incident;
 
+import com.aisre.copilot.config.CopilotProperties;
 import com.aisre.copilot.diagnosis.CopilotService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionalEventListener;
 
@@ -20,9 +20,9 @@ public class IncidentLifecycleListener {
     private final boolean autoAnalyze;
 
     public IncidentLifecycleListener(CopilotService copilot,
-                                     @Value("${copilot.analysis.auto-analyze:true}") boolean autoAnalyze) {
+                                     CopilotProperties props) {
         this.copilot = copilot;
-        this.autoAnalyze = autoAnalyze;
+        this.autoAnalyze = props.analysis().autoAnalyze();
     }
 
     @TransactionalEventListener

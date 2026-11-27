@@ -41,6 +41,13 @@ copilot:
   analysis:
     auto-analyze: true              # analyze each new incident as soon as it opens
     cache-ttl: 6h                   # reuse an LLM analysis for incidents with the same signature for this long; 0 = off
+    sweeper:                        # recovers incidents left behind by a crash, retries fallbacks
+      enabled: true
+      interval: 30s
+      open-after: 2m                # OPEN this long without an analysis starting -> analyze
+      analyzing-after: 10m          # ANALYZING this long -> the run died; finish or redo it (> worst-case analysis time)
+      fallback-retry-after: 5m      # FALLBACK this old -> try the LLM again (skipped while the circuit is open)
+      max-attempts: 3               # analyses per incident, first one included
   privacy:
     redact: [email, ip, jwt, card]
     extra-patterns: []

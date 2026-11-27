@@ -1,5 +1,6 @@
 package com.aisre.copilot.diagnosis;
 
+import com.aisre.copilot.config.CopilotProperties;
 import com.aisre.copilot.context.ContextBuilder;
 import com.aisre.copilot.context.ContextPack;
 import com.aisre.copilot.diagnosis.AnalysisRepository.Source;
@@ -15,7 +16,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
@@ -70,7 +70,7 @@ public class CopilotService {
 
     public CopilotService(IncidentRepository incidents, AnalysisRepository analyses, ContextBuilder contextBuilder,
                           KnowledgeService knowledge, KnowledgeRepository knowledgeRepo, DiagnosisLlm llm,
-                          ObjectMapper mapper, @Value("${copilot.analysis.cache-ttl:6h}") Duration cacheTtl) {
+                          ObjectMapper mapper, CopilotProperties props) {
         this.incidents = incidents;
         this.analyses = analyses;
         this.contextBuilder = contextBuilder;
@@ -78,7 +78,7 @@ public class CopilotService {
         this.knowledgeRepo = knowledgeRepo;
         this.llm = llm;
         this.mapper = mapper;
-        this.cacheTtl = cacheTtl;
+        this.cacheTtl = props.analysis().cacheTtl();
         for (int i = 0; i < SIGNATURE_LOCKS; i++) {
             signatureLocks[i] = new ReentrantLock();
         }
@@ -108,13 +108,36 @@ public class CopilotService {
         } else if (!incidents.markAnalyzing(incidentId)) {
             return; // already being analyzed, analyzed or resolved
         }
+        run(incident, force);
+    }
+
+    /**
+     * Replaces the FALLBACK analysis of an incident the sweeper already claimed (moved to ANALYZING). The cache
+     * is allowed: another incident with the same signature may have got an LLM answer since.
+     */
+    @Async
+    public void retryClaimedAsync(UUID incidentId) {
+        try {
+            Incident incident = incidents.find(incidentId).orElse(null);
+            if (incident != null) {
+                analyses.delete(incidentId);
+                run(incident, false);
+            }
+        } catch (RuntimeException e) {
+            log.error("retry of incident {} failed", incidentId, e);
+        }
+    }
+
+    /** Analyzes an incident already in ANALYZING and marks it ANALYZED. */
+    private void run(Incident incident, boolean bypassCache) {
+        UUID incidentId = incident.id();
         long start = System.nanoTime();
 
         ContextPack context = contextBuilder.build(incident, incidents.alertSummary(incidentId));
         String signature = signature(context);
         incidents.saveContext(incidentId, signature, json(context));
 
-        if (force || !cacheable(context)) {
+        if (bypassCache || !cacheable(context)) {
             diagnose(incidentId, context, start);
         } else {
             ReentrantLock lock = signatureLocks[Math.floorMod(signature.hashCode(), SIGNATURE_LOCKS)];

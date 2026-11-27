@@ -10,8 +10,6 @@ copilot:
     url: http://localhost:1
   metric-source:
     url: http://localhost:1
-  analysis:
-    auto-analyze: false       # analysis tests call CopilotService directly
   llm:
     resilience:               # fast and deterministic: short timeout, tiny backoff, circuit stays open for the test
       timeout: 2s               # > cold-start time of the first ChatClient call
@@ -20,3 +18,7 @@ copilot:
       minimum-calls: 4
       open-for: 10m
       rate-limit-calls: 0     # unlimited; the rate-limit tests set their own limit
+  analysis:
+    auto-analyze: false       # analysis tests call CopilotService directly
+    sweeper:
+      enabled: false          # SweeperIntegrationTest calls sweep() itself

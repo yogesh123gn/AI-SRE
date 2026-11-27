@@ -17,6 +17,7 @@ public record CopilotProperties(
         Llm llm,
         Privacy privacy,
         Knowledge knowledge,
+        @DefaultValue Analysis analysis,
         @DefaultValue Map<String, ServiceInfo> services) {
 
     public record AlertSource(@DefaultValue("alertmanager") String type,
@@ -50,6 +51,22 @@ public record CopilotProperties(
                              @DefaultValue("10") int rateLimitCalls,
                              @DefaultValue("1m") Duration rateLimitPeriod,
                              @DefaultValue("20s") Duration rateLimitWait) {}
+
+    /** {@code cacheTtl} 0 = no signature cache. */
+    public record Analysis(@DefaultValue("true") boolean autoAnalyze,
+                           @DefaultValue("6h") Duration cacheTtl,
+                           @DefaultValue Sweeper sweeper) {}
+
+    /**
+     * Re-triggers incidents stuck in a state (the app died mid-flow) and re-runs recent FALLBACK analyses once the
+     * LLM may be back. {@code maxAttempts} bounds analyses per incident, the first one included.
+     */
+    public record Sweeper(@DefaultValue("true") boolean enabled,
+                          @DefaultValue("30s") Duration interval,
+                          @DefaultValue("2m") Duration openAfter,
+                          @DefaultValue("10m") Duration analyzingAfter,
+                          @DefaultValue("5m") Duration fallbackRetryAfter,
+                          @DefaultValue("3") int maxAttempts) {}
 
     public record Privacy(@DefaultValue List<String> redact, @DefaultValue List<String> extraPatterns,
                           @DefaultValue("30") int retentionDays) {}
