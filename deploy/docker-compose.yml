@@ -38,32 +38,27 @@ services:
     build: ../demo/orders-service
     image: ai-sre/orders-service:local
     ports: ["8081:8080"]
-    environment:
-      DB_URL: jdbc:postgresql://toxiproxy:15432/orders
-      PAYMENTS_URL: http://toxiproxy:18082
-      INVENTORY_URL: http://inventory-service:8080
-      LOKI_URL: http://loki:3100/loki/api/v1/push
-    env_file: [{ path: ./env/orders-service.env, required: false }]
+    env_file:   # later files win: deploy.sh overrides the base defaults
+      - ./env/orders-service.base.env
+      - { path: ./env/orders-service.env, required: false }
 
   payments-service:
     <<: *demo-service
     build: ../demo/payments-service
     image: ai-sre/payments-service:local
     ports: ["8082:8080"]
-    environment:
-      DB_URL: jdbc:postgresql://toxiproxy:25432/payments
-      LOKI_URL: http://loki:3100/loki/api/v1/push
-    env_file: [{ path: ./env/payments-service.env, required: false }]
+    env_file:   # later files win: deploy.sh overrides the base defaults
+      - ./env/payments-service.base.env
+      - { path: ./env/payments-service.env, required: false }
 
   inventory-service:
     <<: *demo-service
     build: ../demo/inventory-service
     image: ai-sre/inventory-service:local
     ports: ["8083:8080"]
-    environment:
-      DB_URL: jdbc:postgresql://toxiproxy:35432/inventory
-      LOKI_URL: http://loki:3100/loki/api/v1/push
-    env_file: [{ path: ./env/inventory-service.env, required: false }]
+    env_file:   # later files win: deploy.sh overrides the base defaults
+      - ./env/inventory-service.base.env
+      - { path: ./env/inventory-service.env, required: false }
 
   loadgen:
     image: curlimages/curl:8.11.1

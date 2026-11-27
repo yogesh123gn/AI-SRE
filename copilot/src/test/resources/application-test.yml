@@ -4,3 +4,10 @@ copilot:
   knowledge:
     path: ../runbooks
     load-on-startup: false    # tests call RunbookLoader.sync() themselves
+  # nothing listens on port 1: tests never touch a developer's running Loki/Prometheus
+  log-source:
+    url: http://localhost:1
+  metric-source:
+    url: http://localhost:1
+  analysis:
+    auto-analyze: false       # analysis tests call CopilotService directly

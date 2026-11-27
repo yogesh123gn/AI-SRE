@@ -1,6 +1,16 @@
 groups:
   - name: services
     rules:
+      - alert: ServiceDown
+        # a crashed service reports no 5xx at all, so error-rate alerts stay silent; catch it via the scrape
+        expr: label_replace(up{job="demo-services"} == 0, "application", "$1", "instance", "([^:]+):.*")
+        for: 1m
+        labels:
+          severity: page
+          service: "{{ $labels.application }}"
+        annotations:
+          summary: "{{ $labels.application }} is down (metrics scrape failing)"
+
       - alert: HighErrorRate
         expr: |
           sum by (application) (rate(http_server_requests_seconds_count{status=~"5.."}[1m]))

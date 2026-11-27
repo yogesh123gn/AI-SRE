@@ -50,4 +50,27 @@ public class KnowledgeRepository {
                 .param("keep", keep)
                 .update();
     }
+
+    /** Full text of a stored source, sections in their original order. */
+    public String fullText(String kind, String source) {
+        List<String> sections = jdbc.sql("""
+                        SELECT content FROM vector_store WHERE metadata->>'kind' = ? AND metadata->>'source' = ?
+                        ORDER BY COALESCE((metadata->>'position')::int, 0)""")
+                .params(kind, source)
+                .query(String.class)
+                .list();
+        return String.join("\n\n", sections);
+    }
+
+    /** Body of one section (without the "Runbook:/Section:" header), or null. */
+    public String section(String kind, String source, String heading) {
+        return jdbc.sql("""
+                        SELECT content FROM vector_store WHERE metadata->>'kind' = ? AND metadata->>'source' = ?
+                          AND metadata->>'section' = ? LIMIT 1""")
+                .params(kind, source, heading)
+                .query(String.class)
+                .optional()
+                .map(c -> c.replaceFirst("^Runbook: [^\\n]*\\nSection: [^\\n]*\\n", ""))
+                .orElse(null);
+    }
 }

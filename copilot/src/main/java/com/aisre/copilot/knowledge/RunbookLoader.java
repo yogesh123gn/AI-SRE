@@ -33,6 +33,8 @@ import java.util.stream.Stream;
 public class RunbookLoader {
 
     public static final String KIND = "RUNBOOK";
+    /** Bump when the stored document layout changes, so every runbook is re-embedded once. */
+    static final String LAYOUT_VERSION = "2";
 
     public record SyncReport(int loaded, int unchanged, int removed, int chunks) {}
 
@@ -81,7 +83,7 @@ public class RunbookLoader {
             String id = file.getFileName().toString().replaceFirst("\\.md$", "");
             present.add(id);
             String markdown = read(file);
-            String hash = sha256(embeddingModel + "\n" + markdown);
+            String hash = sha256(LAYOUT_VERSION + "\n" + embeddingModel + "\n" + markdown);
             StoredSource existing = stored.get(id);
             if (existing != null && hash.equals(existing.hash())) {
                 unchanged++;
@@ -118,6 +120,7 @@ public class RunbookLoader {
                             "source", runbook.id(),
                             "title", runbook.title(),
                             "section", section.heading(),
+                            "position", i,
                             "status", status,
                             "score", score,
                             "hash", hash,

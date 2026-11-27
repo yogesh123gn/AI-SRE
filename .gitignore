@@ -4,4 +4,5 @@ target/
 .vscode/
 .env
 deploy/env/*.env
+!deploy/env/*.base.env
 *.log

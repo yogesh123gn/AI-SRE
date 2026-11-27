@@ -71,6 +71,35 @@ public class IncidentRepository {
                 .optional();
     }
 
+    /** OPEN -> ANALYZING; false if another worker got there first or the incident is no longer open. */
+    public boolean markAnalyzing(UUID id) {
+        return jdbc.sql("UPDATE incident SET status = 'ANALYZING' WHERE id = ? AND status = 'OPEN'").param(id).update() == 1;
+    }
+
+    /** For a forced re-analysis: any unresolved state -> ANALYZING (resolved incidents keep their status). */
+    public void markReanalyzing(UUID id) {
+        jdbc.sql("UPDATE incident SET status = 'ANALYZING' WHERE id = ? AND status <> 'RESOLVED'").param(id).update();
+    }
+
+    public void markAnalyzed(UUID id) {
+        jdbc.sql("UPDATE incident SET status = 'ANALYZED' WHERE id = ? AND status = 'ANALYZING'").param(id).update();
+    }
+
+    public void saveContext(UUID id, String signature, String contextJson) {
+        jdbc.sql("UPDATE incident SET signature = ?, context = ?::jsonb WHERE id = ?").params(signature, contextJson, id).update();
+    }
+
+    public Optional<String> contextJson(UUID id) {
+        return jdbc.sql("SELECT context::text FROM incident WHERE id = ? AND context IS NOT NULL").param(id)
+                .query(String.class).optional();
+    }
+
+    /** Summary annotation of the first alert delivery that opened the incident. */
+    public String alertSummary(UUID id) {
+        return jdbc.sql("SELECT payload->>'summary' FROM alert_event WHERE incident_id = ? ORDER BY received_at LIMIT 1")
+                .param(id).query(String.class).optional().orElse(null);
+    }
+
     public List<Incident> list(String status, int limit) {
         return jdbc.sql("SELECT " + INCIDENT_COLUMNS + " FROM incident WHERE (CAST(? AS TEXT) IS NULL OR status = ?) "
                         + "ORDER BY started_at DESC LIMIT ?")

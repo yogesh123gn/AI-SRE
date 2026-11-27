@@ -2,11 +2,13 @@
 
 Turns each Prometheus alert into 2–3 verified root-cause hypotheses with a suggested mitigation, using Loki logs, Prometheus metrics, recent deploys and runbooks. Design: `AI Incident Copilot — Build Guide (Architecture, HLD, LLD).docx`. Fault catalog: [docs/fault-catalog.md](docs/fault-catalog.md).
 
-Status: **M0–M3 done**: fault catalog, demo environment, copilot alert intake (webhook → Kafka → idempotent incidents in Postgres, change events), and runbook retrieval (18 runbooks in `runbooks/`, OpenAI embeddings in pgvector). Diagnosis with the LLM arrives in M4.
+Status: **M0–M4 done**: fault catalog, demo environment, idempotent alert intake, runbook retrieval, and diagnosis: each new incident gets 2–3 ranked root-cause hypotheses with a suggested mitigation.
+
+How an analysis works: alert → incident → evidence from Loki (error logs grouped into signatures), Prometheus (configured queries for the service and its dependencies) and recent changes → personal data redacted → top runbooks retrieved → **investigator** LLM proposes hypotheses citing evidence ids (`[LOG1]`, `[CH1]`, `[RB1]`…) → independent **verifier** LLM checks each claim against the raw evidence → ranking (unknown citations dropped and penalised) → saved. If the LLM fails, a retrieval-only `FALLBACK` analysis is saved instead.
 
 ## Low-RAM setup (7 GB machines)
 
-- OpenAI is the default LLM; Ollama is optional (compose profile `ollama`, planned for M4/M7; not added yet).
+- OpenAI is the default LLM; Ollama is optional (any OpenAI-compatible endpoint via `copilot.llm.base-url`; a compose profile for it is planned for M7).
 - One shared Postgres (pgvector image) for every database; small JVM heaps; Grafana optional.
 - Recommended: cap Docker Desktop's VM in `%UserProfile%\.wslconfig`, then run `wsl --shutdown` and restart Docker Desktop:
 
@@ -46,11 +48,12 @@ Config lives in `copilot/src/main/resources/copilot.yml`; override it with `./co
 |---|---|
 | `POST /api/alerts/alertmanager` | Alertmanager webhook (`Authorization: Bearer $WEBHOOK_SECRET`) |
 | `POST /api/changes` | Record a deploy/config change (`deploy.sh` calls it) |
-| `GET /api/incidents[?status=OPEN]`, `GET /api/incidents/{id}` | Incidents; detail shows alert deliveries and recent changes on the service and its dependencies |
+| `GET /api/incidents[?status=OPEN]`, `GET /api/incidents/{id}` | Incidents; detail shows the analysis (hypotheses, verifier verdicts, cited sources), the evidence pack, alert deliveries and recent changes |
+| `POST /api/incidents/{id}/reanalyze` | Run the analysis again |
 | `GET /api/knowledge/search?q=...&k=3` | Debug: which runbooks match this text (add `distinct=false` for raw sections) |
 | `POST /api/knowledge/reload` | Re-read `runbooks/`; unchanged files are skipped (also runs at startup) |
 
-Tests (`mvn -pl copilot test`) start Postgres and Kafka with Testcontainers and cover the duplicate/replay/race/bad-payload rows of the failure table. `RunbookRecallTest` (recall@3 on 15 labelled queries) calls the real embedding API and runs only when an OpenAI key is available.
+Tests (`mvn -pl copilot test`) start Postgres and Kafka with Testcontainers and use a scripted fake LLM for chat (no OpenAI chat calls). They cover analysis, fallback and verifier outage, redaction and log fingerprinting, and the duplicate/replay/race/bad-payload rows of the failure table. `RunbookRecallTest` (recall@3 on 15 labelled queries) calls the real embedding API and runs only when an OpenAI key is available.
 
 ## Inject faults (Git Bash, from `deploy/`)
 

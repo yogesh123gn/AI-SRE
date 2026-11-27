@@ -3,12 +3,20 @@ package com.aisre.copilot.api;
 import com.aisre.copilot.changes.ChangeRepository;
 import com.aisre.copilot.config.CopilotProperties;
 import com.aisre.copilot.connectors.ChangeEvent;
+import com.aisre.copilot.diagnosis.AnalysisRepository;
+import com.aisre.copilot.diagnosis.AnalysisRepository.Analysis;
+import com.aisre.copilot.diagnosis.CopilotService;
 import com.aisre.copilot.incident.IncidentRepository;
 import com.aisre.copilot.incident.IncidentRepository.AlertEventRow;
 import com.aisre.copilot.incident.IncidentRepository.Incident;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -18,6 +26,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -28,16 +37,27 @@ public class IncidentController {
     /** Changes this long before an incident started are shown as suspects. */
     static final Duration CHANGE_LOOKBACK = Duration.ofMinutes(30);
 
-    public record IncidentDetail(Incident incident, List<AlertEventRow> alertEvents, List<ChangeEvent> recentChanges) {}
+    public record AnalysisView(String source, String topRootCause, Float topConfidence, String model, Integer latencyMs,
+                               Instant createdAt, JsonNode investigation, JsonNode verification) {}
+
+    public record IncidentDetail(Incident incident, AnalysisView analysis, JsonNode context,
+                                 List<AlertEventRow> alertEvents, List<ChangeEvent> recentChanges) {}
 
     private final IncidentRepository incidents;
+    private final AnalysisRepository analyses;
     private final ChangeRepository changes;
+    private final CopilotService copilot;
     private final CopilotProperties props;
+    private final ObjectMapper mapper;
 
-    public IncidentController(IncidentRepository incidents, ChangeRepository changes, CopilotProperties props) {
+    public IncidentController(IncidentRepository incidents, AnalysisRepository analyses, ChangeRepository changes,
+                              CopilotService copilot, CopilotProperties props, ObjectMapper mapper) {
         this.incidents = incidents;
+        this.analyses = analyses;
         this.changes = changes;
+        this.copilot = copilot;
         this.props = props;
+        this.mapper = mapper;
     }
 
     @GetMapping
@@ -48,13 +68,41 @@ public class IncidentController {
 
     @GetMapping("/{id}")
     public IncidentDetail get(@PathVariable UUID id) {
-        Incident incident = incidents.find(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "incident not found"));
+        Incident incident = find(id);
         Set<String> services = new LinkedHashSet<>();
         services.add(incident.service());
         services.addAll(props.dependenciesOf(incident.service()));
         Instant to = incident.resolvedAt() != null ? incident.resolvedAt() : Instant.now();
-        return new IncidentDetail(incident, incidents.alertEvents(id),
-                changes.recent(services, incident.startedAt().minus(CHANGE_LOOKBACK), to));
+        AnalysisView analysis = analyses.find(id).map(this::view).orElse(null);
+        return new IncidentDetail(incident, analysis, incidents.contextJson(id).map(this::parse).orElse(null),
+                incidents.alertEvents(id), changes.recent(services, incident.startedAt().minus(CHANGE_LOOKBACK), to));
+    }
+
+    /** Runs the analysis again, bypassing any existing analysis (and, from M5, the signature cache). */
+    @PostMapping("/{id}/reanalyze")
+    public ResponseEntity<Map<String, Object>> reanalyze(@PathVariable UUID id) {
+        find(id);
+        copilot.analyzeAsync(id, true);
+        return ResponseEntity.accepted().body(Map.of("incidentId", id, "status", "ANALYZING"));
+    }
+
+    private Incident find(UUID id) {
+        return incidents.find(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "incident not found"));
+    }
+
+    private AnalysisView view(Analysis a) {
+        return new AnalysisView(a.source(), a.topRootCause(), a.topConfidence(), a.model(), a.latencyMs(), a.createdAt(),
+                parse(a.investigationJson()), parse(a.verificationJson()));
+    }
+
+    private JsonNode parse(String json) {
+        if (json == null) {
+            return null;
+        }
+        try {
+            return mapper.readTree(json);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }
