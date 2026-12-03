@@ -55,12 +55,19 @@ public class AnalysisRepository {
     /**
      * Newest LLM analysis (never a CACHE copy or FALLBACK) of another incident with this signature, made within
      * {@code ttl}. Copies are not reused so that an answer never lives longer than ttl after the LLM produced it.
+     * An analysis whose top hypothesis was voted wrong, on its own incident or on any copy, is never reused.
      */
     public Optional<Analysis> findReusable(String signature, UUID excludeIncident, Duration ttl) {
         return jdbc.sql("SELECT " + COLUMNS + """
                          FROM analysis a JOIN incident i ON i.id = a.incident_id
                         WHERE i.signature = ? AND i.id <> ? AND a.source = 'LLM'
                           AND a.created_at > now() - make_interval(secs => ?)
+                          AND NOT EXISTS (
+                                SELECT 1 FROM feedback f
+                                WHERE f.hypothesis_index = 0 AND NOT f.correct
+                                  AND (f.incident_id = a.incident_id
+                                       OR f.incident_id IN (SELECT c.incident_id FROM analysis c
+                                                            WHERE c.cached_from = a.incident_id)))
                         ORDER BY a.created_at DESC LIMIT 1""")
                 .params(signature, excludeIncident, (double) ttl.toSeconds())
                 .query(ROW).optional();

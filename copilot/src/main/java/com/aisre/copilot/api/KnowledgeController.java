@@ -1,5 +1,9 @@
 package com.aisre.copilot.api;
 
+import com.aisre.copilot.knowledge.KnowledgeRepository;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.server.ResponseStatusException;
 import com.aisre.copilot.knowledge.KnowledgeService;
 import com.aisre.copilot.knowledge.RunbookLoader;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -15,11 +19,26 @@ import java.util.List;
 public class KnowledgeController {
 
     private final KnowledgeService knowledge;
+    private final KnowledgeRepository repo;
     private final RunbookLoader loader;
 
-    public KnowledgeController(KnowledgeService knowledge, RunbookLoader loader) {
+    public KnowledgeController(KnowledgeService knowledge, KnowledgeRepository repo, RunbookLoader loader) {
         this.knowledge = knowledge;
+        this.repo = repo;
         this.loader = loader;
+    }
+
+    /** Knowledge sources with their feedback score and status, worst first ({@code ?status=QUARANTINED}). */
+    @GetMapping("/sources")
+    public List<KnowledgeRepository.SourceStatus> sources(@RequestParam(required = false) String status) {
+        return repo.sources(status == null ? null : status.toUpperCase());
+    }
+
+    /** Puts a quarantined source back into retrieval with score 0 (e.g. after fixing the runbook). */
+    @PostMapping("/sources/{kind}/{source}/activate")
+    public KnowledgeRepository.SourceStatus activate(@PathVariable String kind, @PathVariable String source) {
+        return repo.activate(kind.toUpperCase(), source)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "knowledge source not found"));
     }
 
     /** Debug endpoint: which runbooks would be retrieved for this text? */

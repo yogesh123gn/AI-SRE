@@ -50,10 +50,12 @@ Config lives in `copilot/src/main/resources/copilot.yml`; override it with `./co
 | `POST /api/changes` | Record a deploy/config change (`deploy.sh` calls it) |
 | `GET /api/incidents[?status=OPEN]`, `GET /api/incidents/{id}` | Incidents; detail shows the analysis (hypotheses, verifier verdicts, cited sources), the evidence pack, alert deliveries and recent changes |
 | `POST /api/incidents/{id}/reanalyze` | Run the analysis again (bypasses the cache) |
+| `POST /api/incidents/{id}/feedback` | `{"hypothesisIndex": 0, "correct": true, "actualRootCause": "..."}`: +1/−1 on every runbook that hypothesis cited; at −2 a runbook is quarantined (no longer retrieved). One vote per hypothesis; a changed vote replaces the old one. A wrong top hypothesis also stops the cache reusing that analysis |
+| `GET /api/knowledge/sources[?status=QUARANTINED]`, `POST /api/knowledge/sources/{kind}/{source}/activate` | Feedback scores; put a quarantined runbook back into retrieval |
 | `GET /api/knowledge/search?q=...&k=3` | Debug: which runbooks match this text (add `distinct=false` for raw sections) |
 | `POST /api/knowledge/reload` | Re-read `runbooks/`; unchanged files are skipped (also runs at startup) |
 
-Tests (`mvn -pl copilot test`) start Postgres and Kafka with Testcontainers and use a scripted fake LLM for chat (no OpenAI chat calls). They cover analysis, fallback and verifier outage, LLM retry, timeout, circuit breaker and rate limit, the signature cache (10 parallel identical faults → 1 LLM analysis), the sweeper (crash mid-flow, fallback retries), redaction and log fingerprinting, and the duplicate/replay/race/bad-payload rows of the failure table. `RunbookRecallTest` (recall@3 on 15 labelled queries) calls the real embedding API and runs only when an OpenAI key is available.
+Tests (`mvn -pl copilot test`) start Postgres and Kafka with Testcontainers and use a scripted fake LLM for chat (no OpenAI chat calls). They cover analysis, fallback and verifier outage, LLM retry, timeout, circuit breaker and rate limit, the signature cache (10 parallel identical faults → 1 LLM analysis), the sweeper (crash mid-flow, fallback retries), feedback scoring and quarantine, redaction and log fingerprinting, and the duplicate/replay/race/bad-payload rows of the failure table. `RunbookRecallTest` (recall@3 on 15 labelled queries) calls the real embedding API and runs only when an OpenAI key is available.
 
 ## Inject faults (Git Bash, from `deploy/`)
 

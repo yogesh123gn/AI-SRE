@@ -71,7 +71,9 @@ public record CopilotProperties(
     public record Privacy(@DefaultValue List<String> redact, @DefaultValue List<String> extraPatterns,
                           @DefaultValue("30") int retentionDays) {}
 
-    public record Knowledge(@DefaultValue("runbooks") String path, @DefaultValue("true") boolean loadOnStartup) {}
+    /** {@code quarantineScore}: a source whose feedback score falls to this value is no longer retrieved. */
+    public record Knowledge(@DefaultValue("runbooks") String path, @DefaultValue("true") boolean loadOnStartup,
+                            @DefaultValue("-2") double quarantineScore) {}
 
     public record ServiceInfo(@DefaultValue List<String> dependsOn, String owner) {}
 

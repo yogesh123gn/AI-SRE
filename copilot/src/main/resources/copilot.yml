@@ -55,6 +55,7 @@ copilot:
   knowledge:
     path: ${RUNBOOKS_PATH:runbooks}
     load-on-startup: true
+    quarantine-score: -2            # feedback: +1 per correct, -1 per wrong vote; at this score a source stops being retrieved
   services:                         # optional catalog; unknown services still work
     orders-service:   { depends-on: [payments-service, inventory-service], owner: team-orders }
     payments-service: { depends-on: [postgres], owner: team-payments }

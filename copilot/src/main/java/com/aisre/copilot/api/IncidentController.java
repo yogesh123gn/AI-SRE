@@ -1,5 +1,12 @@
 package com.aisre.copilot.api;
 
+import com.aisre.copilot.feedback.FeedbackRepository;
+import com.aisre.copilot.feedback.FeedbackService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import org.springframework.web.bind.annotation.RequestBody;
 import com.aisre.copilot.changes.ChangeRepository;
 import com.aisre.copilot.config.CopilotProperties;
 import com.aisre.copilot.connectors.ChangeEvent;
@@ -41,22 +48,31 @@ public class IncidentController {
     public record AnalysisView(String source, String topRootCause, Float topConfidence, String model, Integer latencyMs,
                                Instant createdAt, UUID cachedFrom, JsonNode investigation, JsonNode verification) {}
 
-    public record IncidentDetail(Incident incident, AnalysisView analysis, JsonNode context,
-                                 List<AlertEventRow> alertEvents, List<ChangeEvent> recentChanges) {}
+    public record IncidentDetail(Incident incident, AnalysisView analysis, List<FeedbackRepository.Feedback> feedback,
+                                 JsonNode context, List<AlertEventRow> alertEvents, List<ChangeEvent> recentChanges) {}
+
+    /** A vote on one hypothesis of the analysis (index as shown in the detail, 0 = top). */
+    public record FeedbackRequest(@NotNull @Min(0) Integer hypothesisIndex, @NotNull Boolean correct,
+                                  @Size(max = 2000) String actualRootCause) {}
 
     private final IncidentRepository incidents;
     private final AnalysisRepository analyses;
     private final ChangeRepository changes;
     private final CopilotService copilot;
+    private final FeedbackService feedbackService;
+    private final FeedbackRepository feedback;
     private final CopilotProperties props;
     private final ObjectMapper mapper;
 
     public IncidentController(IncidentRepository incidents, AnalysisRepository analyses, ChangeRepository changes,
-                              CopilotService copilot, CopilotProperties props, ObjectMapper mapper) {
+                              CopilotService copilot, FeedbackService feedbackService, FeedbackRepository feedback,
+                              CopilotProperties props, ObjectMapper mapper) {
         this.incidents = incidents;
         this.analyses = analyses;
         this.changes = changes;
         this.copilot = copilot;
+        this.feedbackService = feedbackService;
+        this.feedback = feedback;
         this.props = props;
         this.mapper = mapper;
     }
@@ -75,7 +91,7 @@ public class IncidentController {
         services.addAll(props.dependenciesOf(incident.service()));
         Instant to = incident.resolvedAt() != null ? incident.resolvedAt() : Instant.now();
         AnalysisView analysis = analyses.find(id).map(this::view).orElse(null);
-        return new IncidentDetail(incident, analysis, incidents.contextJson(id).map(this::parse).orElse(null),
+        return new IncidentDetail(incident, analysis, feedback.list(id), incidents.contextJson(id).map(this::parse).orElse(null),
                 incidents.alertEvents(id), changes.recent(services, incident.startedAt().minus(CHANGE_LOOKBACK), to));
     }
 
@@ -85,6 +101,15 @@ public class IncidentController {
         find(id);
         copilot.analyzeAsync(id, true);
         return ResponseEntity.accepted().body(Map.of("incidentId", id, "status", "ANALYZING"));
+    }
+
+    /**
+     * Was this hypothesis right? Moves the score of the runbooks / past incidents it cited; repeated votes are
+     * no-ops and a changed vote replaces the old one. 409 if the incident has no analysis yet.
+     */
+    @PostMapping("/{id}/feedback")
+    public FeedbackService.FeedbackResult feedback(@PathVariable UUID id, @Valid @RequestBody FeedbackRequest request) {
+        return feedbackService.record(id, request.hypothesisIndex(), request.correct(), request.actualRootCause());
     }
 
     private Incident find(UUID id) {
